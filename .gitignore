@@ -1,0 +1,6 @@
+__pycache__/
+.venv/
+data/*.zip
+data/egad_train/
+data/egad_eval/
+*.zip
