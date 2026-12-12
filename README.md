@@ -12,7 +12,7 @@
 | `data/shapes.csv` | 2330 форм EGAD: признаки контура и разбиение `split` (обучение политики, обучение прогноза, проверка, оценочные) |
 | `data/shapes.pkl` | контуры форм и их разбиение на выпуклые части (объекты `pushfail.shapes.Shape`) |
 | `results/runs/*` | журналы обучения: `log.csv` (проверка каждые 250 тыс. шагов) и параметры запуска `args.json` |
-| `results/predictor/` | качество моделей прогноза на проверочных формах, важность признаков, оценка надёжности меток |
+| `results/predictor/` | качество моделей прогноза на проверочных формах, важность признаков, оценка надёжности меток, значимость отличий от одиночных мер (`model_comparison.csv`; нейросеть там обучена повторно, поэтому её числа немного отличаются от `test_metrics.csv`) |
 | `results/predictor_s0/` | модели прогноза, которые использовались в учебных планах |
 | `results/final/` | сводные таблицы и рисунки статьи |
 
@@ -50,6 +50,7 @@ python scripts/prepare_shapes.py                                               #
 python scripts/train.py --sampler uniform --seed 0 --steps 5000000 --n-envs 24 --n-procs 4 --env "$ENV"
 python scripts/collect.py --stride 2 --n-test 24 --env "$ENV"                   # метки по контрольным точкам
 python scripts/fit_predictors.py                                               # модели прогноза
+python scripts/compare_models.py                                               # значимость отличий от одиночных мер
 python scripts/train.py --sampler predictor_static --predictor results/predictor_s0/curriculum_predictors.pkl \
        --seed 0 --steps 5000000 --n-envs 24 --n-procs 4 --env "$ENV"           # учебный план
 python scripts/analyze.py                                                      # таблицы и рисунки статьи
