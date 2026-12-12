@@ -55,7 +55,7 @@ python scripts/train.py --sampler predictor_static --predictor results/predictor
 python scripts/analyze.py                                                      # таблицы и рисунки статьи
 ```
 
-Варианты `--sampler`: `uniform`, `plr`, `predictor_static` (прогноз без уровня), `predictor_level` (с уровнем). Один запуск занимает 65–90 минут на четырёх ядрах CPU без видеокарты.
+Варианты `--sampler`: `uniform`, `plr`, `predictor_static` (прогноз без уровня), `predictor_level` (с уровнем). Один запуск занимает 55–90 минут на четырёх ядрах CPU без видеокарты.
 
 ## Устройство
 

@@ -12,16 +12,19 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from matplotlib.ticker import FuncFormatter  # noqa: E402
 import pandas as pd  # noqa: E402
 from scipy.stats import spearmanr  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "results" / "final"
 FIG = OUT / "figures"
-NAMES = {"uniform": "Случайный выбор", "plr": "PLR", "predictor_static": "Прогноз без уровня",
+NAMES = {"uniform": "Случайный выбор", "plr": "Приоритетное повторение", "predictor_static": "Прогноз без уровня",
          "predictor_level": "Прогноз с уровнем"}
 THRESHOLD = 0.45
 plt.rcParams.update({"font.size": 8, "figure.dpi": 300, "font.family": "serif", "font.serif": ["Times New Roman", "DejaVu Serif"], "mathtext.fontset": "stix"})
+
+COMMA = FuncFormatter(lambda v, _: f"{v:g}".replace(".", ","))  # десятичная запятая на осях
 
 
 def load_runs():
@@ -89,6 +92,8 @@ def curves_figure(runs):
     ax.set_ylabel("доля успехов на S$_t$")
     ax.legend(fontsize=6, frameon=False)
     ax.grid(alpha=0.3)
+    ax.xaxis.set_major_formatter(COMMA)
+    ax.yaxis.set_major_formatter(COMMA)
     fig.tight_layout()
     fig.savefig(FIG / "curriculum_curves.png")
 
@@ -116,6 +121,8 @@ def predictor_figures():
     ax.set_ylabel("наблюдаемая доля неудач")
     ax.legend(fontsize=6, frameon=False)
     ax.grid(alpha=0.3)
+    ax.xaxis.set_major_formatter(COMMA)
+    ax.yaxis.set_major_formatter(COMMA)
     fig.tight_layout()
     fig.savefig(FIG / "calibration.png")
     # корреляция внутри контрольной точки по уровням
@@ -139,6 +146,8 @@ def predictor_figures():
     ax.set_ylim(0.0, 0.7)
     ax.legend(fontsize=6, frameon=False, ncol=2, loc="upper center")
     ax.grid(alpha=0.3)
+    ax.xaxis.set_major_formatter(COMMA)
+    ax.yaxis.set_major_formatter(COMMA)
     fig.tight_layout()
     fig.savefig(FIG / "rho_by_level.png")
     pd.DataFrame(rows).to_csv(OUT / "rho_by_level.csv", index=False)
