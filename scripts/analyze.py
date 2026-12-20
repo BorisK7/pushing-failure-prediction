@@ -19,8 +19,9 @@ from scipy.stats import spearmanr  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "results" / "final"
 FIG = OUT / "figures"
-NAMES = {"uniform": "Случайный выбор", "plr": "Приоритетное повторение", "predictor_static": "Прогноз без уровня",
-         "predictor_level": "Прогноз с уровнем"}
+NAMES = {"uniform": "Случайный выбор", "plr": "Приоритетное повторение", "predictor_static": "Прогноз по форме",
+         "predictor_level": "Форма и уровень",
+         "goal": "Прогноз с учётом цели"}
 THRESHOLD = 0.45
 plt.rcParams.update({"font.size": 8, "figure.dpi": 300, "font.family": "serif", "font.serif": ["Times New Roman", "DejaVu Serif"], "mathtext.fontset": "stix"})
 
@@ -78,16 +79,18 @@ def summarize(runs):
 
 def curves_figure(runs):
     fig, ax = plt.subplots(figsize=(3.4, 2.5))
-    colors = {"uniform": "#555555", "plr": "#d95f02", "predictor_static": "#7570b3", "predictor_level": "#1b9e77"}
+    colors = {"uniform": "#555555", "plr": "#d95f02", "predictor_static": "#7570b3", "predictor_level": "#1b9e77", "goal": "#c2185b"}
     grid = np.arange(0, 5.0001e6, 250_000)
-    for s in ["uniform", "plr", "predictor_static", "predictor_level"]:
-        ys = [np.interp(grid, r["log"].timesteps, r["log"].test_success) for r in runs if r["sampler"] == s]
+    for s in ["uniform", "plr", "predictor_static", "predictor_level", "goal"]:
+        # у плана с учётом цели только 32 заранее заданных запуска (начальные значения 5–36), пробные 0–4 не входят
+        ys = [np.interp(grid, r["log"].timesteps, r["log"].test_success) for r in runs
+              if r["sampler"] == s and not (s == "goal" and r["seed"] < 5)]
         if not ys:
             continue
         ys = np.array(ys)
         ax.plot(grid / 1e6, ys.mean(0), color=colors[s], label=f"{NAMES[s]} (n={len(ys)})", lw=1.2)
-        if len(ys) > 1:
-            ax.fill_between(grid / 1e6, ys.min(0), ys.max(0), color=colors[s], alpha=0.12, lw=0)
+        if s in ("uniform", "goal"):  # межквартильный размах только для двух основных способов
+            ax.fill_between(grid / 1e6, *np.percentile(ys, [25, 75], axis=0), color=colors[s], alpha=0.15, lw=0)
     ax.set_xlabel("шаги обучения, млн")
     ax.set_ylabel("доля успехов на S$_t$")
     ax.legend(fontsize=6, frameon=False)

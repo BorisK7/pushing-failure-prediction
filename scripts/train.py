@@ -21,7 +21,7 @@ from stable_baselines3.common.callbacks import BaseCallback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pushfail.curriculum import PLRSampler, PredictorSampler, UniformSampler  # noqa: E402
+from pushfail.curriculum import GoalSampler, PLRSampler, PredictorSampler, UniformSampler  # noqa: E402
 from pushfail.env import EnvConfig, PushEnv  # noqa: E402
 from pushfail.rollout import Evaluator, export_policy  # noqa: E402
 from pushfail.vecenv import BatchedSubprocVecEnv  # noqa: E402
@@ -64,6 +64,11 @@ class TrainCallback(BaseCallback):
             self.save_state()
         p = self.sampler.probs(self.level)
         self.training_env.env_method("set_probs", p)
+        if isinstance(self.sampler, GoalSampler):
+            first = not getattr(self, "_goal_sent", False)
+            self.training_env.env_method("set_goal_curriculum", self.sampler.goal_model, self.level,
+                                         shape_feats=self.sampler.shape_feats if first else None)
+            self._goal_sent = True
         self._sids = []
 
     def _on_step(self):
@@ -112,8 +117,8 @@ class TrainCallback(BaseCallback):
 
     def _evaluate(self):
         w = export_policy(self.model)
-        val = self.ev.run(w, self.val_eps)
-        tst = self.ev.run(w, self.test_eps)
+        res = self.ev.run(w, self.val_eps + self.test_eps, chunk=4)   # одним списком: процессы не простаивают
+        val, tst = res[:len(self.val_eps)], res[len(self.val_eps):]
         self.level = float(np.mean([r["success"] for r in val]))
         row = {"timesteps": self.num_timesteps, "level": self.level,
                "test_success": float(np.mean([r["success"] for r in tst])),
@@ -133,8 +138,9 @@ class TrainCallback(BaseCallback):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--sampler", default="uniform", choices=["uniform", "plr", "predictor_static", "predictor_level"])
+    ap.add_argument("--sampler", default="uniform", choices=["uniform", "plr", "predictor_static", "predictor_level", "goal"])
     ap.add_argument("--predictor", default=str(ROOT / "results" / "predictor" / "curriculum_predictors.pkl"))
+    ap.add_argument("--goal-model", default=str(ROOT / "data" / "goal_model.json"))
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--steps", type=int, default=3_000_000)
     ap.add_argument("--n-envs", type=int, default=48)
@@ -159,6 +165,8 @@ def main():
 
     if args.sampler == "uniform":
         sampler = UniformSampler(pol_ids)
+    elif args.sampler == "goal":
+        sampler = GoalSampler(pol_ids, json.load(open(args.goal_model)), df)
     elif args.sampler == "plr":
         sampler = PLRSampler(pol_ids)
     else:

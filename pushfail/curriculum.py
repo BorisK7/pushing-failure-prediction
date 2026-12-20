@@ -84,3 +84,21 @@ class PLRSampler:
         else:
             p = replay
         return p / p.sum()
+
+
+class GoalSampler:
+    """Учебный план по целям: формы равновероятны, эпизод (форма, цель, физика) выбирается
+    по прогнозу неудачи goal_model около 50% при текущем уровне политики."""
+    name = "goal"
+
+    def __init__(self, shape_ids, goal_model: dict, shapes_df):
+        self.ids = np.asarray(shape_ids)
+        self.goal_model = goal_model
+        cols = [c for c in goal_model["base"] if c in shapes_df.columns]
+        self.shape_feats = {int(s): {c: float(shapes_df.loc[s, c]) for c in cols} for s in self.ids}
+
+    def probs(self, level: float):
+        return None
+
+    def update(self, episodes):
+        pass

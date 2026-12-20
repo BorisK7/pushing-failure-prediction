@@ -1,8 +1,8 @@
 """Среда толкания объекта произвольной формы цилиндрическим толкателем в MuJoCo."""
 from __future__ import annotations
 
+import copy
 import pickle
-from collections import OrderedDict
 from dataclasses import dataclass
 
 import gymnasium as gym
@@ -31,15 +31,19 @@ class EnvConfig:
     com_offset: float = 0.01      # наибольшее смещение центра масс, м
     start_gap: tuple = (0.01, 0.03)  # зазор толкатель-контур в начале эпизода, м
     n_obs_contour: int = 32
-    model_cache: int = 128
 
 
-def _distance_to_polygon(p: np.ndarray, v: np.ndarray) -> float:
-    a, b = v, np.roll(v, -1, axis=0)
-    ab = b - a
-    t = np.clip(np.einsum("ij,ij->i", p - a, ab) / np.einsum("ij,ij->i", ab, ab), 0, 1)
-    proj = a + t[:, None] * ab
-    return float(np.min(np.linalg.norm(proj - p, axis=1)))
+def _edges(v: np.ndarray):
+    """Рёбра контура и квадраты их длин: для неподвижного контура считаются один раз."""
+    ab = np.roll(v, -1, axis=0) - v
+    return ab, np.einsum("ij,ij->i", ab, ab)
+
+
+def _distance_to_polygon(p: np.ndarray, v: np.ndarray, edges=None) -> float:
+    ab, ab2 = edges if edges is not None else _edges(v)
+    t = np.minimum(np.maximum(np.einsum("ij,ij->i", p - v, ab) / ab2, 0), 1)
+    d = v + t[:, None] * ab - p
+    return float(np.sqrt((d * d).sum(axis=1).min()))
 
 
 def _inside(p: np.ndarray, v: np.ndarray) -> bool:
@@ -52,6 +56,37 @@ def _inside(p: np.ndarray, v: np.ndarray) -> bool:
 
 def wrap(a):
     return (a + np.pi) % (2 * np.pi) - np.pi
+
+
+def draw_episode(vertices: np.ndarray, ep_seed: int, cfg: EnvConfig) -> dict:
+    """Случайные величины эпизода в том же порядке, что и в PushEnv.reset, без построения модели.
+
+    Нужны учебному плану по целям: по ним до запуска оценивается трудность эпизода.
+    """
+    rng = np.random.default_rng(ep_seed)
+    m = rng.uniform(*cfg.mass)
+    for _ in range(50):
+        off = rng.uniform(-cfg.com_offset, cfg.com_offset, 2)
+        if _inside(off, vertices):
+            break
+    mu_floor = rng.uniform(*cfg.mu_floor)
+    mu_pusher = rng.uniform(*cfg.mu_pusher)
+    rng.uniform(-np.pi, np.pi)                      # начальный угол объекта
+    d = rng.uniform(*cfg.goal_dist)
+    rng.uniform(-np.pi, np.pi)                      # направление сдвига цели
+    rot = rng.uniform(-cfg.goal_rot, cfg.goal_rot)
+    return {"goal_dist": d, "goal_rot": abs(rot), "mass": m, "mu_floor": mu_floor, "mu_pusher": mu_pusher}
+
+
+def goal_failure(model: dict, feats: np.ndarray) -> np.ndarray:
+    """Прогноз неудачи эпизода логистической моделью из goal_model.json; feats: (n, len(model['features']))."""
+    z = (feats - np.asarray(model["mean"])) / np.asarray(model["std"])
+    return 1.0 / (1.0 + np.exp(-(z @ np.asarray(model["coef"]) + model["intercept"])))
+
+
+# Скомпилированные модели форм, общие для всех сред процесса. Эпизод работает с копией:
+# копирование в десятки раз быстрее компиляции, а исходная модель не меняется.
+_MODELS: dict = {}
 
 
 def build_xml(shape, cfg: EnvConfig) -> str:
@@ -97,7 +132,8 @@ class PushEnv(gym.Env):
         self.shape_ids = np.array(sorted(self.shapes) if shape_ids is None else list(shape_ids))
         self.probs = None
         self.queue: list[tuple[int, int]] = []
-        self._cache: OrderedDict = OrderedDict()
+        self.goal_cur = None
+        self._shape_feats = None
         self._obs_contour = {}
         n_obs = 9 + 2 * self.cfg.n_obs_contour + 1
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, (n_obs,), np.float32)
@@ -113,21 +149,42 @@ class PushEnv(gym.Env):
         self.shape_ids = np.asarray(ids)
         self.probs = None
 
+    def set_goal_curriculum(self, model, level, target=0.5, sigma=0.15, eta=0.2, k=16, shape_feats=None):
+        """Учебный план по целям: из k случайных эпизодов выбирается эпизод с прогнозом неудачи около target."""
+        self.goal_cur = None if model is None else dict(model=model, level=float(level), target=target,
+                                                        sigma=sigma, eta=eta, k=k)
+        if shape_feats is not None:
+            self._shape_feats = shape_feats
+
+    def _pick_goal_episode(self):
+        gc = self.goal_cur
+        cand = [(int(self._rng.choice(self.shape_ids, p=self.probs)), int(self._rng.integers(2**31))) for _ in range(gc["k"])]
+        if self._rng.random() < gc["eta"]:
+            return cand[0]
+        rows = []
+        for sid, s in cand:
+            e = draw_episode(self.shapes[sid].vertices, s, self.cfg)
+            f = {"level": gc["level"], **e, **self._shape_feats[sid]}
+            rows.append([f[n] for n in gc["model"]["base"]])
+        x = np.asarray(rows, dtype=np.float64)
+        lv = x[:, :1]
+        g = goal_failure(gc["model"], np.hstack([x, x[:, 1:] * lv]))
+        w = np.exp(-((g - gc["target"]) ** 2) / (2 * gc["sigma"] ** 2)) + 1e-12
+        return cand[int(self._rng.choice(len(cand), p=w / w.sum()))]
+
     def set_queue(self, queue):
         """Очередь эпизодов (shape_id, seed) для детерминированного сбора данных."""
         self.queue = list(queue)
 
     # ---- модель ----
     def _model(self, sid):
-        if sid in self._cache:
-            self._cache.move_to_end(sid)
-            return self._cache[sid]
-        model = mujoco.MjModel.from_xml_string(build_xml(self.shapes[sid], self.cfg))
-        base = (model.body_mass[1].copy(), model.body_inertia[1].copy(), model.body_ipos[1].copy())
-        self._cache[sid] = (model, base)  # MjData создаётся на каждый эпизод, чтобы не держать память
-        if len(self._cache) > self.cfg.model_cache:
-            self._cache.popitem(last=False)
-        return self._cache[sid]
+        key = (sid, self.cfg.height, self.cfg.pusher_radius, self.cfg.timestep)
+        if key not in _MODELS:
+            model = mujoco.MjModel.from_xml_string(build_xml(self.shapes[sid], self.cfg))
+            base = (model.body_mass[1].copy(), model.body_inertia[1].copy(), model.body_ipos[1].copy())
+            _MODELS[key] = (model, base, _edges(self.shapes[sid].vertices))
+        model, base, self._shape_edges = _MODELS[key]
+        return copy.copy(model), base
 
     def _contour_obs(self, sid):
         if sid not in self._obs_contour:
@@ -140,6 +197,8 @@ class PushEnv(gym.Env):
             sid, ep_seed = options["shape_id"], options.get("episode_seed", seed)
         elif self.queue:
             sid, ep_seed = self.queue.pop(0)
+        elif self.goal_cur is not None:
+            sid, ep_seed = self._pick_goal_episode()
         else:
             sid = int(self._rng.choice(self.shape_ids, p=self.probs))
             ep_seed = int(self._rng.integers(2**31))
@@ -179,12 +238,13 @@ class PushEnv(gym.Env):
         R = np.array([[np.cos(th0), -np.sin(th0)], [np.sin(th0), np.cos(th0)]])
         world_verts = shape.vertices @ R.T
         # толкатель стартует в 1-3 см от контура со случайной стороны
+        world_edges = _edges(world_verts)
         for _ in range(200):
             ang = rng.uniform(-np.pi, np.pi)
             p = np.array([np.cos(ang), np.sin(ang)]) * rng.uniform(0.02, 0.14)
             if _inside(p, world_verts):
                 continue
-            gap = _distance_to_polygon(p, world_verts) - cfg.pusher_radius
+            gap = _distance_to_polygon(p, world_verts, world_edges) - cfg.pusher_radius
             if cfg.start_gap[0] <= gap <= cfg.start_gap[1]:
                 break
         data.mocap_pos[0] = [p[0], p[1], cfg.height / 2]
@@ -210,7 +270,7 @@ class PushEnv(gym.Env):
         return ep / 0.1 + er / (np.pi / 2)
 
     def _approach(self):
-        return max(_distance_to_polygon(self._pusher_local(), self.shapes[self.sid].vertices) - self.cfg.pusher_radius, 0.0)
+        return max(_distance_to_polygon(self._pusher_local(), self.shapes[self.sid].vertices, self._shape_edges) - self.cfg.pusher_radius, 0.0)
 
     def _pusher_local(self):
         x, y, th = self._pose()
