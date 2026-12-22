@@ -19,9 +19,9 @@ from scipy.stats import spearmanr  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "results" / "final"
 FIG = OUT / "figures"
-NAMES = {"uniform": "Случайный выбор", "plr": "Приоритетное повторение", "predictor_static": "Прогноз по форме",
-         "predictor_level": "Форма и уровень",
-         "goal": "Прогноз с учётом цели"}
+NAMES = {"uniform": "Случайный выбор", "plr": "Приоритетное повторение", "predictor_static": "План по форме",
+         "predictor_level": "План по форме и уровню",
+         "goal": "План с учётом целевой позы"}
 THRESHOLD = 0.45
 plt.rcParams.update({"font.size": 8, "figure.dpi": 300, "font.family": "serif", "font.serif": ["Times New Roman", "DejaVu Serif"], "mathtext.fontset": "stix"})
 
@@ -82,7 +82,7 @@ def curves_figure(runs):
     colors = {"uniform": "#555555", "plr": "#d95f02", "predictor_static": "#7570b3", "predictor_level": "#1b9e77", "goal": "#c2185b"}
     grid = np.arange(0, 5.0001e6, 250_000)
     for s in ["uniform", "plr", "predictor_static", "predictor_level", "goal"]:
-        # у плана с учётом цели только 32 заранее заданных запуска (начальные значения 5–36), пробные 0–4 не входят
+        # у плана с учётом целевой позы только 32 заранее заданных запуска (начальные значения 5–36), пробные 0–4 не входят
         ys = [np.interp(grid, r["log"].timesteps, r["log"].test_success) for r in runs
               if r["sampler"] == s and not (s == "goal" and r["seed"] < 5)]
         if not ys:
